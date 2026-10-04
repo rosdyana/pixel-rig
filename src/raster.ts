@@ -1,4 +1,5 @@
 import { mix, type RGB } from "./color.js";
+import { getStyle, paletteSnapper, type ArtStyle } from "./style.js";
 
 export interface Material {
   ramp: RGB[];
@@ -52,6 +53,8 @@ export type Painter = (info: {
  * `scale` renders the same drawing with more pixels: every coordinate and radius stays in
  * unscaled units and the buffer (`w` × `h`, already scaled) holds `scale` pixels per unit.
  * Shapes gain real detail; outlines and creases stay one pixel wide.
+ *
+ * `style` only changes how resolve() colours the result (see ArtStyle).
  */
 export class PixelBuffer {
   readonly mat: Uint8Array;
@@ -69,6 +72,7 @@ export class PixelBuffer {
     readonly h: number,
     readonly materials: Material[],
     readonly scale = 1,
+    readonly style: ArtStyle = getStyle(),
   ) {
     const n = w * h;
     this.mat = new Uint8Array(n);
@@ -268,8 +272,11 @@ export class PixelBuffer {
         }
       }
     }
-    for (let i = 0; i < crease.length; i++)
-      if (crease[i]) tone[i] = Math.max(0, tone[i] - 1);
+    const style = this.style;
+    const innerLines = !!style.innerLines;
+    if (!innerLines)
+      for (let i = 0; i < crease.length; i++)
+        if (crease[i]) tone[i] = Math.max(0, tone[i] - 1);
 
     // 2. Remove single-pixel tone speckles inside a material.
     const cleaned = Int8Array.from(tone);
@@ -292,15 +299,34 @@ export class PixelBuffer {
       }
     }
 
-    // 3. Colour + selective outline (lighter on the lit top/front edges).
+    // 3. Colour + outline (selective: lighter on the lit top/front edges).
+    const ramps = this.materials.map((m) => (style.ramp ? style.ramp(m.ramp) : m.ramp));
+    const bands = style.bands ?? [0, 1, 2, 3, 4];
+    const mode = style.outline ?? "selective";
+    const ink = style.outlineColor ?? OUTLINE_DARK;
+    const inkMix = style.outlineMix ?? 0.55;
+    const edge = (r: RGB[], lit: boolean): RGB =>
+      mode === "solid"
+        ? ink
+        : mode === "colored"
+          ? mix(r[0], ink, inkMix)
+          : lit
+            ? mix(r[0], OUTLINE_DARK, 0.35)
+            : mix(r[0], OUTLINE_DARK, 0.75);
+    const snap = paletteSnapper(style);
     const out = new Uint8ClampedArray(w * h * 4);
     for (let y = ya; y <= yb; y++) {
       for (let x = xa; x <= xb; x++) {
         const i = idx(x, y);
         let rgb: RGB | null = null;
         if (mat[i]) {
-          rgb = this.materials[mat[i] - 1].ramp[cleaned[i]];
-        } else {
+          const r = ramps[mat[i] - 1];
+          // Inner lines only where an outline could show (an outlined material).
+          rgb =
+            innerLines && crease[i] && mode !== "none" && this.materials[mat[i] - 1].outline
+              ? edge(r, false)
+              : r[bands[cleaned[i]]];
+        } else if (mode !== "none") {
           let best = -1;
           let bestDepth = -Infinity;
           let lit = false;
@@ -317,14 +343,10 @@ export class PixelBuffer {
               lit = oy === 1 || ox === -1;
             }
           }
-          if (best >= 0) {
-            const r = this.materials[mat[best] - 1].ramp;
-            rgb = lit
-              ? mix(r[0], OUTLINE_DARK, 0.35)
-              : mix(r[0], OUTLINE_DARK, 0.75);
-          }
+          if (best >= 0) rgb = edge(ramps[mat[best] - 1], lit);
         }
         if (rgb) {
+          rgb = snap(rgb);
           out[i * 4] = rgb[0];
           out[i * 4 + 1] = rgb[1];
           out[i * 4 + 2] = rgb[2];

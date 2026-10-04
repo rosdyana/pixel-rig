@@ -31,6 +31,8 @@ always produces the same pixels.
 - [Custom held items](#custom-held-items)
 - [Rear view: bikes and riders](#rear-view-bikes-and-riders)
 - [On foot, front and back](#on-foot-front-and-back)
+- [Top-down vehicles and solids](#top-down-vehicles-and-solids)
+- [Art styles](#art-styles)
 - [Finer pixels](#finer-pixels)
 - [Props and low-level drawing](#props-and-low-level-drawing)
 - [Frame size](#frame-size)
@@ -47,6 +49,8 @@ always produces the same pixels.
 - **Pose system**: pose blending and animations, with a generic set included (idle, run, jump, lunge, dive, cheer, slump)
 - **Rear-view rig for 2.5D games**: a rider on a motorbike seen from behind (five bike kinds, lean, steering, punches, kicks, weapon swings, helmets), in the same style and scale as the side view
 - **On-foot front and back views** of the same riders, with a run cycle
+- **Top-down vehicles from solids**: motorbikes (with riders, pillion passengers, parcel towers, blinkers, fallen) and cars (sedan, hatch, MPV, angkot, pickup, van) seen from a high angle at any heading, built from little 3D boxes, balls and cylinders that are ray-cast into pixel art: the low-poly look in pixels
+- **Art styles**: the default look plus a cozy farm-sim style (Stardew Valley-like), NES, Game Boy and PICO-8 looks, or your own; a PixiJS filter styles flat scenery to match
 - **Finer pixels on request**: `scale: 2` renders any rig with four times the detail
 - **Pluggable held items**: `racket()` and `sword()` included, or write your own
 - **Props**: pre-rendered rotations for small sprites such as projectiles, balls and shuttlecocks
@@ -224,6 +228,12 @@ renderRider(null, bike, riderPose({ roll: 85, air: 6 })); // riderless, lying on
   `RIDER_POSES` has ride, tuck, brake, punch, kick, swing, hit, footDown and cheer, all to
   the right; `mirrorRider` flips any pose. `blendRider`, `riderAnim`, `riderFramePoses`,
   `renderRiderAnim` and `RIDER_ANIMS` mirror the side rig's animation helpers.
+- **Sponsors**: `rider.badges` puts up to two marks (`disc`, `bar` or `diamond`, in any
+  colour) on the back of the jacket and the first on the chest; `bike.sticker` adds stickers
+  to the tail unit.
+- **Gender shows** in the rear and on-foot rigs: a woman has narrower shoulders, a waist,
+  wider hips, a bust and a softer face with lashes and lips; a man has brows and a square
+  jaw. Long hair (`ponytail`, `bob`, `curly`) comes out from under any helmet.
 - **Held items** work unchanged: pass `{ item }` and set `pose.item` / `pose.itemSide`.
 - **Frame**: `REAR_FRAME` is 128 × 88 px with the rear tyre's contact point at (64, 84).
 - Bikes add material slots after the body's (`RM`, `REAR_SLOTS`); held items follow them.
@@ -245,6 +255,114 @@ A `WalkPose` is each leg's lift (0 planted to 1 knee high), each arm's swing (-1
 forward) and a `bob`. `raise: { side, angle }` holds one arm straight instead (waving a
 flag, pointing); pass `{ item }` to put a held item in that hand. It uses the default frame, with the origin on the ground between the
 feet.
+
+## Top-down vehicles and solids
+
+For high-angle 2D games (car parks, towns, traffic) pixel-rig draws vehicles from **solids**:
+boxes, balls (ellipsoids) and cylinders in metres, ray-cast pixel by pixel from a fixed
+oblique camera, shaded from their true normals and then outlined and coloured by the same
+`PixelBuffer.resolve()` and art style as the rigs. Any heading works, so turning vehicles
+stay crisp: pre-render the headings you need (16 is plenty) and pick one with `headingIndex`.
+
+```ts
+import { headingIndex, renderCar, renderTopBike } from "@taipeistudio/pixel-rig";
+
+const view = { heading: 90, ppm: 36 };            // 90 = nose down the screen, toward the viewer
+const car = renderCar({ kind: "angkot", body: "#2f9e44", accent: "#f2d230" }, view, { signal: "left" });
+const bike = renderTopBike(
+  { kind: "underbone", body: "#2350a8", accent: "#eeeeee", cargo: "#c8963c" },
+  { heading: 0, ppm: 36 },
+  { rider: { look, helmet: "half" }, passengers: [], cargoHeight: 1.6, style: "harvest" },
+);
+const frames = Array.from({ length: 16 }, (_, i) => renderCar(myCar, { heading: i * 22.5, ppm: 36 }));
+frames[headingIndex(carHeadingDegrees, 16)];
+```
+
+| Function | Draws |
+| --- | --- |
+| `renderTopBike(bike, view, o)` | A `Bike` (the rear rig's, same kinds and colours) with an optional `rider`, up to two `passengers`, a `cargoHeight` parcel tower, a `signal` blinker, or `fallen` on its side |
+| `renderCar(car, view, o)` | A `Car`: `kind` (`sedan`, `hatch`, `mpv`, `angkot`, `pickup`, `van`), `body`, `accent`, `roof`, a `flag` on the wing, a `rack` load; `signal` (`left`, `right`, `both`) and `brake` lamps |
+| `renderSolids(solids, materials, view, o)` | Your own model: anything built from `Solid`s |
+| `bikeSolids`, `carSolids` | The solids behind the two above, to extend (add a ring light, swap the scooter for a flying carpet) |
+| `projectSolid(view, x, y, z)` | The camera's projection, to place sprites and shadows on your ground |
+
+The camera (`SolidView`): `heading` in screen degrees (0 = nose to the right, 90 = toward the
+viewer), `ppm` pixels per metre, `ground` (default 0.7) squashes ground depth, `height`
+(default 0.85) scales heights, `roll` leans the whole model. Model space is metres with x
+forward, y to the model's left and z up; the frame's `origin` is the model's origin (the ground
+under the vehicle's middle).
+
+A `Solid` is `{ shape, at, size, turn?, mat, part? }`: `size` holds half extents (a cylinder
+runs along its own x), `turn` is yaw, pitch and roll in degrees, and `mat` is a material index
+or a painter `(hit) => { mat, tone } | null` that sees the hit point in the solid's own axes
+(`u`, `v`, `w`, each -1…1), its normal and a ready `shade`, so windows, stripes, lamps and
+patterns are painted per face. Solids with different `part`s get a crease where one overlaps
+another, as the rigs' limbs do.
+
+## Art styles
+
+Every renderer takes `style`: a preset name or your own `ArtStyle` object. A style changes how
+the drawing is coloured, never the pose, frame or anchors, so styles can be switched at any time
+(a settings toggle, a flashback level) without touching game logic.
+
+| Style | Look |
+| --- | --- |
+| `classic` (default) | 5-tone lit shading, outlines lighter on lit edges. Pixel-identical to earlier versions |
+| `harvest` | Cozy farm-sim, after Stardew Valley: bigger head, flat 3-band cel shading in warm hue-shifted ramps (violet-leaning shadows, sunlit highlights), outlines in a dark shade of each colour rather than black, and dark lines where limbs overlap the body |
+| `retro` | 8-bit console: NES palette, 3 bands, black outline and inner lines |
+| `handheld` | Original handheld: four greens chosen by brightness |
+| `pico` | Fantasy console: PICO-8's 32 colours, coloured outlines |
+
+```ts
+import { renderAnims, renderRider, renderRotations, ANIMS } from "@taipeistudio/pixel-rig";
+
+renderAnims(look, ANIMS, { style: "harvest" });
+renderRider(rider, bike, pose, { style: "retro" });
+renderRotations(9, 8, materials, drawBall, "harvest"); // props too
+bakeCharacter(look, ANIMS, { style: "pico" });          // pixi: cached per style
+```
+
+A custom style is plain data plus an optional ramp function; spread a preset to tweak it:
+
+```ts
+import { STYLES, type ArtStyle } from "@taipeistudio/pixel-rig";
+
+const dusk: ArtStyle = { ...STYLES.harvest, id: "dusk", outlineColor: [20, 18, 50], head: 1.1 };
+```
+
+| Field | Effect |
+| --- | --- |
+| `ramp(r)` | Rebuild each material's 5-tone ramp (index 2 is the base colour); `cozyRamp` is harvest's |
+| `bands` | Shading band 0…4 → ramp index, e.g. `[0, 1, 2, 2, 3]` for flat cel shading |
+| `outline` | `selective`, `colored` (sel-out, mixed toward `outlineColor` by `outlineMix`), `solid` (`outlineColor`) or `none` |
+| `innerLines` | Outline-coloured lines where a nearer part overlaps one behind it, instead of a 1-tone crease |
+| `palette`, `paletteMatch` | Lock pixels to a palette: `nearest` (OKLab), `rgb` (weighted RGB) or `luma` (palette ordered dark → light) |
+| `head` | Skull scale; the face moves forward with it and features stay pixel-sized |
+| `rimLight`, `edge` | Flat art only (`styleFilter`): lit top edges, and how different colours must be to get an outline |
+
+### Scenery and other flat art
+
+Worlds drawn with plain PixiJS `Graphics` (backdrops, pitches, buildings) can follow the same
+style with `styleFilter`, a post-process that gives flat colours what the rig gives characters:
+an outline on the darker side of every clear colour edge, a lit top edge (`rimLight`), and the
+palette. Apply it to the layers around the characters, not to the characters (already styled):
+
+```ts
+import { styleFilter } from "@taipeistudio/pixel-rig/pixi";
+
+const f = styleFilter("harvest"); // null for classic: flat art stays as drawn
+backdrop.filters = f ? [f] : [];
+backdrop.filterArea = new Rectangle(0, 0, 480, 270);
+```
+
+It runs every frame, so animated crowds, flags and text are styled too. It works on WebGL 1 and
+2 (not WebGPU) and expects the art at native pixel size (resolution 1, no antialiasing). Two
+style fields tune it: `rimLight` (0–1) and `edge`, the OKLab difference two touching colours
+need before the darker is outlined (default 0.1; raise it to keep subtle detail unlined).
+`flatStyleParams(style)` returns the numbers it uses, for porting to another renderer.
+
+`NES_PALETTE`, `DMG_PALETTE` and `PICO8_PALETTE` are exported. A `PixelBuffer` takes a style as its
+fifth argument (`buf.style`), so custom items and props drawn into it follow the style.
 
 ## Finer pixels
 

@@ -1,6 +1,6 @@
 {
   "name": "@taipeistudio/pixel-rig",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "description": "Procedural, animated pixel-art characters from a pose rig. Deterministic, no image assets.",
   "keywords": [
     "pixel-art",
@@ -15,7 +15,12 @@
     "basketball",
     "football",
     "motorcycle",
-    "pseudo-3d"
+    "pseudo-3d",
+    "top-down",
+    "low-poly",
+    "stardew",
+    "retro",
+    "palette"
   ],
   "author": {
     "name": "Rosdyana Kusuma",

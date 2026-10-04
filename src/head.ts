@@ -56,7 +56,10 @@ const hash = (x: number, y: number) => {
  */
 export function drawHead(buf: PixelBuffer, c: Vec, ap: Look, pose: Pose) {
   const female = ap.gender === "female";
-  const R = female ? 5.8 : 6.1;
+  // Styles may enlarge the skull; the face moves forward with it, features stay pixel-sized.
+  const hk = buf.style.head ?? 1;
+  const R = (female ? 5.8 : 6.1) * hk;
+  const fx = Math.round(R - (female ? 5.8 : 6.1));
   const skin =
     (adj = 0) =>
     ({ shade }: { shade: number }) => ({
@@ -69,13 +72,13 @@ export function drawHead(buf: PixelBuffer, c: Vec, ap: Look, pose: Pose) {
 
   buf.disc(c, R, D_HEAD, PART_HEAD, skin());
   // Jaw and chin, pushed forward and down.
-  const jawA = { x: c.x + 0.6, y: c.y + 1.2 };
-  const jawB = { x: c.x + 2.7, y: c.y + (female ? 4.1 : 4.5) };
+  const jawA = { x: c.x + 0.6 * hk, y: c.y + 1.2 * hk };
+  const jawB = { x: c.x + 2.7 * hk, y: c.y + (female ? 4.1 : 4.5) * hk };
   buf.capsule(
     jawA,
     jawB,
-    female ? 2.5 : 2.8,
-    female ? 2.1 : 2.4,
+    (female ? 2.5 : 2.8) * hk,
+    (female ? 2.1 : 2.4) * hk,
     D_HEAD,
     PART_HEAD,
     skin(),
@@ -84,18 +87,21 @@ export function drawHead(buf: PixelBuffer, c: Vec, ap: Look, pose: Pose) {
   const cx = Math.floor(c.x);
   const cy = Math.floor(c.y);
   const look = pose.head < -8 ? -1 : pose.head > 10 ? 1 : 0;
-  const px = (x: number, y: number, mat: number, tone: number) =>
+  const ear = (x: number, y: number, mat: number, tone: number) =>
     buf.put(cx + x, cy + y, mat, tone, D_FACE, PART_HEAD);
+  // Facial features, shifted forward on a bigger skull.
+  const px = (x: number, y: number, mat: number, tone: number) =>
+    buf.put(cx + x + fx, cy + y, mat, tone, D_FACE, PART_HEAD);
 
   // Ear.
-  px(-1, 1, M.skin, 1);
-  px(-1, 2, M.skin, 1);
-  px(-2, 1, M.skin, 2);
-  px(-2, 2, M.skin, 1);
-  px(-1, 3, M.skin, 0);
+  ear(-1, 1, M.skin, 1);
+  ear(-1, 2, M.skin, 1);
+  ear(-2, 1, M.skin, 2);
+  ear(-2, 2, M.skin, 1);
+  ear(-1, 3, M.skin, 0);
 
   // Nose: one pixel proud of the face.
-  const nx = Math.round(R);
+  const nx = Math.round(R) - fx;
   px(nx, 1, M.skin, 3);
   px(nx, 2, M.skin, 2);
   px(nx - 1, 2, M.skin, 1);
@@ -143,7 +149,7 @@ export function drawHead(buf: PixelBuffer, c: Vec, ap: Look, pose: Pose) {
   } else if (ap.facialHair === "stubble") {
     for (let y = 3; y <= 6; y++)
       for (let x = 1; x <= 5; x++)
-        if ((x + y) % 2 === 0 && buf.matAt(cx + x, cy + y) === M.skin)
+        if ((x + y) % 2 === 0 && buf.matAt(cx + x + fx, cy + y) === M.skin)
           px(x, y, M.hair, 1);
   }
 

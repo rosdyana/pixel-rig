@@ -100,3 +100,28 @@ describe("scale", () => {
     });
   });
 });
+
+describe("gender", () => {
+  const man: Rider = { look: { ...DEFAULT_LOOK, gender: "male", hair: "crop" } };
+  const woman: Rider = { look: { ...DEFAULT_LOOK, gender: "female", hair: "crop" } };
+  const px = (f: Frame) => Array.from(f.pixels);
+
+  it("draws a woman differently from a man, on foot and on the bike, even under a full helmet", () => {
+    const bike = { kind: "underbone", body: "#d8262f", accent: "#f4f1ea" } as const;
+    for (const helmet of ["full", "half", "none"] as const) {
+      for (const facing of ["front", "back"] as const)
+        expect(px(renderWalker({ ...woman, helmet }, STAND_POSE, { facing })), `${helmet} ${facing}`).not.toEqual(
+          px(renderWalker({ ...man, helmet }, STAND_POSE, { facing })),
+        );
+      expect(px(renderRider({ ...woman, helmet }, bike)), helmet).not.toEqual(px(renderRider({ ...man, helmet }, bike)));
+    }
+  });
+
+  it("lets long hair out from under a full helmet", () => {
+    for (const hair of ["ponytail", "bob"] as const) {
+      const long: Rider = { look: { ...woman.look, hair } };
+      for (const facing of ["front", "back"] as const)
+        expect(px(renderWalker(long, STAND_POSE, { facing })), `${hair} ${facing}`).not.toEqual(px(renderWalker(woman, STAND_POSE, { facing })));
+    }
+  });
+});

@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   BIKE_KINDS,
   DEFAULT_LOOK,
+  inBadge,
   mirrorRider,
   REAR_FRAME,
   renderRider,
   renderRiderAnim,
+  renderWalker,
   RIDER_ANIMS,
   RIDER_POSES,
   riderFramePoses,
@@ -105,6 +107,22 @@ describe("rear rig", () => {
     const off = renderRider(rider, bikes[0], RIDER_POSES.ride).pixels;
     const on = renderRider(rider, bikes[0], RIDER_POSES.brake).pixels;
     expect(Array.from(on)).not.toEqual(Array.from(off));
+  });
+
+  it("shows sponsor badges on the jacket and stickers on the bike", () => {
+    const px = (r: Rider, b: Bike = bikes[0]) => Array.from(renderRider(r, b).pixels);
+    const plain = px(rider);
+    const one = px({ ...rider, badges: [{ color: "#f2c230", shape: "diamond" }] });
+    const two = px({ ...rider, badges: [{ color: "#f2c230", shape: "diamond" }, { color: "#34c46a", shape: "bar" }] });
+    expect(one).not.toEqual(plain);
+    expect(two).not.toEqual(one);
+    expect(px(rider, { ...bikes[0], sticker: "#f2c230" })).not.toEqual(plain);
+    expect(inBadge("bar", 0, 4)).toBe(true);
+    expect(inBadge("disc", 0, 4)).toBe(false);
+    expect(inBadge("diamond", 2, 2)).toBe(false);
+    // The same badge is on the chest of the rider on foot, and bigger on their back.
+    const front = renderWalker({ ...rider, badges: [{ color: "#f2c230" }] });
+    expect(Array.from(front.pixels)).not.toEqual(Array.from(renderWalker(rider).pixels));
   });
 
   it("supports helmets, bare heads, shorts and cargo", () => {

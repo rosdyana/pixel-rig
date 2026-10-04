@@ -6,6 +6,8 @@ import type { Look } from "../look.js";
 import type { Anim } from "../pose.js";
 import type { PropSprite } from "../props.js";
 
+export { styleFilter } from "./filter.js";
+
 export function toTexture(p: Pixels): Texture {
   const tex = Texture.from(toCanvas(p));
   tex.source.scaleMode = "nearest";
@@ -23,14 +25,15 @@ const cache = new Map<string, CharacterSheet<string>>();
 
 /**
  * Render and upload every animation for a look. Results are cached per
- * (look, anims, item, frame) key; pass a stable `cacheKey` for custom items.
+ * (look, anims, item, frame, scale, style id) key; pass a stable `cacheKey` for custom items.
  */
 export function bakeCharacter<K extends string>(
   look: Look,
   anims: Record<K, Anim>,
   opts: RenderOptions & { cacheKey?: string } = {},
 ): CharacterSheet<K> {
-  const key = `${opts.cacheKey ?? ""}|${JSON.stringify(look)}|${Object.keys(anims).join(",")}|${JSON.stringify(opts.frame ?? null)}`;
+  const style = typeof opts.style === "object" ? opts.style.id : (opts.style ?? "");
+  const key = `${opts.cacheKey ?? ""}|${style}|${opts.scale ?? 1}|${JSON.stringify(look)}|${Object.keys(anims).join(",")}|${JSON.stringify(opts.frame ?? null)}`;
   const hit = cache.get(key);
   if (hit) return hit as CharacterSheet<K>;
   const frames = renderAnims(look, anims, opts);

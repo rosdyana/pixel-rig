@@ -4,6 +4,7 @@ import { BODY_SLOTS, bodyMaterials, M } from "./palette.js";
 import { framePoses, type Anim, type Pose } from "./pose.js";
 import { PixelBuffer, quantize, type Painter, type Vec } from "./raster.js";
 import type { HeldItem } from "./items.js";
+import { getStyle, type ArtStyle, type StyleName } from "./style.js";
 
 /** Canvas size and where the feet land inside it. */
 export interface FrameSpec {
@@ -36,6 +37,8 @@ export interface RenderOptions {
    * pixels: the returned frame, origin and anchors are all in those finer pixels.
    */
   scale?: number;
+  /** Art style: a preset name ("classic", "harvest", …) or a custom ArtStyle (default classic). */
+  style?: ArtStyle | StyleName;
 }
 
 export interface Dims {
@@ -56,7 +59,8 @@ export interface Dims {
   rChest: number;
 }
 
-export function dims(ap: Look): Dims {
+/** Body measurements; `head` scales the skull (ArtStyle.head). */
+export function dims(ap: Look, head = 1): Dims {
   const f = ap.gender === "female";
   const hs = ap.height ?? { short: 0.93, average: 1, tall: 1.07 }[ap.stature];
   const bw = { slim: -0.35, athletic: 0, stocky: 0.55 }[ap.build];
@@ -67,7 +71,7 @@ export function dims(ap: Look): Dims {
     fore: (f ? 8.6 : 9.2) * hs,
     torso: (f ? 15.4 : 16.6) * hs,
     neck: 2.2,
-    headR: f ? 5.8 : 6.1,
+    headR: (f ? 5.8 : 6.1) * head,
     foot: f ? 6.2 : 6.8,
     rThigh: [3.3 + bw + (f ? 0.2 : 0), 2.4 + bw * 0.6],
     rShin: [2.3 + bw * 0.5, 1.6],
@@ -154,14 +158,16 @@ const SHOE_R = 1.75;
 export function renderPose(look: Look, pose: Pose, opts: RenderOptions = {}): Frame {
   const f = opts.frame ?? DEFAULT_FRAME;
   const item = opts.item ?? null;
-  const d = dims(look);
+  const style = getStyle(opts.style);
+  // A bigger skull sits on the same neck: its centre moves up by the extra radius.
+  const d = dims(look, style.head);
   let rig = solve(d, pose);
   const soleY = Math.max(rig.legN.heel.y, rig.legN.toe.y, rig.legF.heel.y, rig.legF.toe.y) + SHOE_R;
   rig = translate(rig, f.originX - 4 + pose.dx, f.groundY - pose.air - soleY);
 
   const materials = [...bodyMaterials(look), ...(item?.materials(look) ?? [])];
   const k = opts.scale ?? 1;
-  const buf = new PixelBuffer(f.width * k, f.height * k, materials, k);
+  const buf = new PixelBuffer(f.width * k, f.height * k, materials, k, style);
   // Lefties hold the item in the far hand.
   const itemNear = !look.lefty;
   const armDepth = itemNear ? 6 : 1;

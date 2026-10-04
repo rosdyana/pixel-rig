@@ -8,6 +8,7 @@ import { ramp } from "./color.js";
 import type { HeldItem } from "./items.js";
 import { DEFAULT_LOOK, type Look } from "./look.js";
 import { BODY_SLOTS, bodyMaterials, flat, M } from "./palette.js";
+import { getStyle, type ArtStyle, type StyleName } from "./style.js";
 import { PixelBuffer, quantize, type Material, type Painter, type Vec } from "./raster.js";
 
 export type BikeKind = "underbone" | "scooter" | "standard" | "sport" | "cruiser";
@@ -27,6 +28,16 @@ export interface Bike {
   plate?: string;
   /** A delivery box on the tail in this colour. */
   cargo?: string;
+  /** Sponsor stickers on the tail unit, either side of the lamp, in this colour. */
+  sticker?: string;
+}
+
+export type BadgeShape = "disc" | "bar" | "diamond";
+
+/** A sponsor's or a club's mark on a jacket: too small for lettering, so a shape and a colour. */
+export interface Badge {
+  color: string;
+  shape?: BadgeShape;
 }
 
 export interface Rider {
@@ -38,6 +49,11 @@ export interface Rider {
   helmetTrim?: string;
   /** Emblem on the back of the jacket in the outfit accent colour. */
   patch?: boolean;
+  /**
+   * Badges instead of the plain emblem: the first is the big one on the back (and small on
+   * the chest, seen from the front), the second sits below it. More are ignored.
+   */
+  badges?: Badge[];
   /** Bare lower legs instead of trousers. */
   shorts?: boolean;
 }
@@ -96,9 +112,12 @@ export const RM = {
   visor: BODY_SLOTS + 11,
   glass: BODY_SLOTS + 12,
   cargo: BODY_SLOTS + 13,
+  badge: BODY_SLOTS + 14,
+  badge2: BODY_SLOTS + 15,
+  sticker: BODY_SLOTS + 16,
 } as const;
 
-export const REAR_SLOTS = BODY_SLOTS + 14;
+export const REAR_SLOTS = BODY_SLOTS + 17;
 
 /** Draw-order parts. A nearer part casts a crease onto the one behind it. */
 export const REAR_PART = { front: 1, arms: 2, legs: 3, head: 4, torso: 5, hips: 6, wheel: 7, tail: 8, cargo: 9, item: 10 };
@@ -266,6 +285,8 @@ export interface RearOptions {
   frame?: FrameSpec;
   /** Pixels per rig unit (default 1): see RenderOptions.scale. */
   scale?: number;
+  /** Art style: see RenderOptions.style. */
+  style?: ArtStyle | StyleName;
 }
 
 export function rearMaterials(bike: Bike, rider: Rider | null): Material[] {
@@ -285,7 +306,20 @@ export function rearMaterials(bike: Bike, rider: Rider | null): Material[] {
     m("#262a3a"),
     m("#9fc4d8"),
     m(bike.cargo ?? "#2f9e44"),
+    m(rider?.badges?.[0]?.color ?? rider?.look.outfit.accent ?? "#d8262f"),
+    m(rider?.badges?.[1]?.color ?? "#f4f1ea"),
+    m(bike.sticker ?? "#f4f1ea"),
   ];
+}
+
+/**
+ * Is a point inside a badge? `along` and `across` are its offsets from the badge's centre
+ * up the back and across it, in rig units; `size` scales the whole mark.
+ */
+export function inBadge(shape: BadgeShape | undefined, along: number, across: number, size = 1): boolean {
+  if (shape === "bar") return Math.abs(along) < 1.7 * size && Math.abs(across) < 4.2 * size;
+  if (shape === "diamond") return Math.abs(along) + Math.abs(across) < 3.7 * size;
+  return Math.hypot(along, across) < 2.7 * size;
 }
 
 const solid =
@@ -408,8 +442,9 @@ function drawBike(buf: PixelBuffer, P: Place, sh: Shape, bike: Bike, pose: Rider
   buf.capsule(P(-(sh.seatW - 2.2), sh.seatY - 1.2), P(sh.seatW - 2.2, sh.seatY - 1.2), 2.2, 2.2, 5.2, T, solid(RM.seat));
   // A grab rail behind the seat on everything but the sport bike.
   if (!sh.cowl) buf.capsule(P(-sh.seatW + 0.5, sh.seatY + 0.4), P(sh.seatW - 0.5, sh.seatY + 0.4), 0.6, 0.6, 5.25, T, solid(RM.metal, 1));
-  buf.capsule(P(-(sh.tailW - sh.tailH), sh.tailY), P(sh.tailW - sh.tailH, sh.tailY), sh.tailH, sh.tailH, 6, T, ({ shade, s }) => ({
-    mat: s > 0.45 ? RM.accent : RM.body,
+  buf.capsule(P(-(sh.tailW - sh.tailH), sh.tailY), P(sh.tailW - sh.tailH, sh.tailY), sh.tailH, sh.tailH, 6, T, ({ shade, s, t }) => ({
+    // Stickers sit on the rounded ends of the tail, clear of the lamp in the middle.
+    mat: bike.sticker && s < 0.3 && s > -0.8 && (t < 0.04 || t > 0.96) ? RM.sticker : s > 0.45 ? RM.accent : RM.body,
     tone: quantize(shade),
   }));
   for (const side of [-1, 1]) buf.disc(P(side * (sh.tailW + 1), sh.tailY + 0.2), 1.15, 6.1, T, () => ({ mat: RM.signal, tone: 2 }));
@@ -439,7 +474,7 @@ const limbDir = (side: number, deg: number): Vec => {
  */
 export function drawBackHead(buf: PixelBuffer, P: Place, D: (v: Vec) => Vec, rider: Rider, hc: Vec, turn: number, roll: number) {
   const look = rider.look;
-  const d = dims(look);
+  const d = dims(look, buf.style.head);
   const H = REAR_PART.head;
   const up = D({ x: 0, y: 1 });
   const right = D({ x: 1, y: 0 });
@@ -460,6 +495,10 @@ export function drawBackHead(buf: PixelBuffer, P: Place, D: (v: Vec) => Vec, rid
       if (Math.abs(ac + turn * 1.5) < 1.15) return { mat: RM.helmetTrim, tone: quantize(shade) };
       return { mat: RM.helmet, tone: quantize(shade) };
     });
+    // Long hair comes out from under the helmet.
+    const rim = hc.y - r - 0.6;
+    if (look.hair === "ponytail") buf.capsule(P(hc.x, rim), P(hc.x - roll * 0.08, rim - 9), 2.3, 1.4, 4.2, H, solid(M.hair));
+    else if (look.hair === "bob" || look.hair === "curly") buf.capsule(P(hc.x - 3.4, rim - 1.6), P(hc.x + 3.4, rim - 1.6), 2.6, 2.6, 4.1, H, solid(M.hair));
   } else {
     const r = d.headR;
     const big = helmet === "none" && look.hair === "curly" ? 1.1 : 0;
@@ -471,7 +510,7 @@ export function drawBackHead(buf: PixelBuffer, P: Place, D: (v: Vec) => Vec, rid
     });
     for (const side of [-1, 1]) buf.disc(P(hc.x + side * (r - 0.2), hc.y - 0.8), 1.3, 2.95, H, solid(M.skin, -1));
     if (look.hair === "ponytail") {
-      buf.capsule(P(hc.x, hc.y - 2), P(hc.x - roll * 0.08, hc.y - 10), 1.7, 1.1, 4.2, H, solid(M.hair));
+      buf.capsule(P(hc.x, hc.y - 2), P(hc.x - roll * 0.08, hc.y - 11), 2.3, 1.4, 4.2, H, solid(M.hair));
     } else if (look.hair === "bob") {
       buf.capsule(P(hc.x - 3.2, hc.y - 3.2), P(hc.x + 3.2, hc.y - 3.2), 3.2, 3.2, 3.05, H, solid(M.hair));
     }
@@ -505,14 +544,16 @@ function drawRider(
 ): { hand: Vec; anchor: Vec | null } {
   const look = rider.look;
   const o = look.outfit;
-  const d = dims(look);
+  const d = dims(look, buf.style.head);
   const tuck = clamp01(sh.tuck + pose.tuck * (1 - sh.tuck));
   const torso = d.torso * (0.92 - 0.4 * tuck);
   const hx = pose.shift * 0.35;
   const hy = sh.seatY + 2.4;
   const cx = pose.shift;
   const neckY = hy + torso;
-  const sw = d.rChest + 1.7;
+  // A woman's outline: narrower shoulders, a waist, wider hips.
+  const fem = look.gender === "female";
+  const sw = d.rChest + 1.7 - (fem ? 1 : 0);
   const shY = neckY - 2.4;
   const right = D({ x: 1, y: 0 });
 
@@ -582,7 +623,7 @@ function drawRider(
   }
 
   // Hips, then the back and shoulders.
-  buf.capsule(P(hx - 2.6, hy), P(hx + 2.6, hy), d.rHip - 0.3, d.rHip - 0.3, 4.5, REAR_PART.hips, solid(M.bottom));
+  buf.capsule(P(hx - 2.6, hy), P(hx + 2.6, hy), d.rHip + (fem ? 0.3 : -0.3), d.rHip + (fem ? 0.3 : -0.3), 4.5, REAR_PART.hips, solid(M.bottom));
   const T = REAR_PART.torso;
   const waist = P(hx, hy + 2);
   const chest = P(cx, neckY - 4.4);
@@ -594,7 +635,14 @@ function drawRider(
   const jacket: Painter = ({ shade, t, x, y }) => {
     const ox = x + 0.5 - waist.x;
     const oy = y + 0.5 - waist.y;
-    if (rider.patch && Math.hypot(x + 0.5 - patchC.x, y + 0.5 - patchC.y) < 2.7) return { mat: M.accent, tone: quantize(shade) };
+    const [first, second] = rider.badges ?? [];
+    const px = x + 0.5 - patchC.x;
+    const py = y + 0.5 - patchC.y;
+    if (first) {
+      if (inBadge(first.shape, px * u.x + py * u.y, px * right.x + py * right.y)) return { mat: RM.badge, tone: quantize(shade) };
+      // The second mark sits lower down the back, smaller.
+      if (second && inBadge(second.shape, px * u.x + py * u.y + span * 0.36, px * right.x + py * right.y, 0.6)) return { mat: RM.badge2, tone: quantize(shade) };
+    } else if (rider.patch && Math.hypot(px, py) < 2.7) return { mat: M.accent, tone: quantize(shade) };
     const on = pattern !== "plain" && onPattern(pattern, ox * u.x + oy * u.y, ox * right.x + oy * right.y, span);
     // A hem band, and a seam down the spine under any patch.
     if (t < 0.12 && o.sleeves === "long") return { mat: M.trim, tone: quantize(shade) - 1 };
@@ -602,7 +650,7 @@ function drawRider(
     if (!on && Math.abs(across) < 0.5 && t > 0.14 && t < 0.5) return { mat: M.top, tone: quantize(shade) - 1 };
     return { mat: on ? M.pattern : M.top, tone: quantize(shade) - (t < 0.1 ? 1 : 0) };
   };
-  buf.capsule(waist, chest, d.rWaist + 1.3, d.rChest + 1.6, 4, T, jacket);
+  buf.capsule(waist, chest, d.rWaist + (fem ? 0.3 : 1.3), d.rChest + (fem ? 1 : 1.6), 4, T, jacket);
   buf.capsule(P(cx - sw + 2, shY), P(cx + sw - 2, shY), 2.6, 2.6, 4.02, T, jacket);
   if (o.sleeves !== "none") buf.capsule(P(cx - 1.6, neckY - 0.6), P(cx + 1.6, neckY - 0.6), 1.3, 1.3, 4.05, T, solid(M.trim));
 
@@ -640,7 +688,7 @@ export function renderRider(rider: Rider | null, bike: Bike, pose: RiderPose = R
   const sh = SHAPES[bike.kind];
   const materials = [...bodyMaterials(look), ...rearMaterials(bike, rider), ...(item?.materials(look) ?? [])];
   const k = opts.scale ?? 1;
-  const buf = new PixelBuffer(f.width * k, f.height * k, materials, k);
+  const buf = new PixelBuffer(f.width * k, f.height * k, materials, k, getStyle(opts.style));
   const th = (pose.roll * Math.PI) / 180;
   const c = Math.cos(th);
   const s = Math.sin(th);
